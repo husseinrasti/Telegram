@@ -20,6 +20,7 @@ import org.telegram.ui.ActionBar.Theme;
 
 public class ColoredImageSpan extends ReplacementSpan {
 
+    public boolean draw = true;
     int drawableColor;
     public Drawable drawable;
     public boolean recolorDrawable = true;
@@ -28,7 +29,7 @@ public class ColoredImageSpan extends ReplacementSpan {
     public boolean useLinkPaintColor = false;
     int colorKey;
     private int topOffset = 0;
-    private float translateX, translateY, rotate;
+    public float translateX, translateY, rotate;
     private float alpha = 1f;
     private int overrideColor;
 
@@ -89,9 +90,10 @@ public class ColoredImageSpan extends ReplacementSpan {
         translateY = ty;
     }
 
-    public void translate(float tx, float ty) {
+    public ColoredImageSpan translate(float tx, float ty) {
         translateX = tx;
         translateY = ty;
+        return this;
     }
 
     public void rotate(float r) {
@@ -124,6 +126,8 @@ public class ColoredImageSpan extends ReplacementSpan {
 
     @Override
     public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end, float x, int top, int y, int bottom, @NonNull Paint paint) {
+        if (!draw) return;
+
         boolean drawableColorIsPaintColor = false;
         int color;
         if (checkColorDelegate != null) {
@@ -175,9 +179,10 @@ public class ColoredImageSpan extends ReplacementSpan {
         canvas.restore();
     }
 
-    public void setColorKey(int colorKey) {
+    public ColoredImageSpan setColorKey(int colorKey) {
         this.colorKey = colorKey;
         usePaintColor = colorKey < 0;
+        return this;
     }
 
     public void setTopOffset(int topOffset) {
@@ -188,17 +193,20 @@ public class ColoredImageSpan extends ReplacementSpan {
         this.checkColorDelegate = checkColorDelegate;
     }
 
-    public void setScale(float sx) {
+    public ColoredImageSpan setScale(float sx) {
         scaleX = sx;
+        return this;
     }
 
-    public void setScale(float sx, float sy) {
+    public ColoredImageSpan setScale(float sx, float sy) {
         scaleX = sx;
         scaleY = sy;
+        return this;
     }
 
-    public void setOverrideColor(int red) {
+    public ColoredImageSpan setOverrideColor(int red) {
         overrideColor = red;
+        return this;
     }
 
     public void setAlpha(float v) {

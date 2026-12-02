@@ -20,13 +20,14 @@ public class FilePathDatabase {
 
     public final static int FLAG_LOCALLY_CREATED = 1; //file is locally created, skip file size check in FileLoader
 
-    private DispatchQueue dispatchQueue;
+    private DispatchQueue2 dispatchQueue;
     private final int currentAccount;
 
     private SQLiteDatabase database;
     private File cacheFile;
     private File shmCacheFile;
 
+    private final String NULL_PATH = "~null~";
     private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
 
     private final static int LAST_DB_VERSION = 7;
@@ -165,13 +166,18 @@ public class FilePathDatabase {
         final long start = System.currentTimeMillis();
         final String key = documentId + "_" + dc + "_" + type;
         String path = cache.get(key);
-        if (path != null) {
+        if (path == NULL_PATH) {
+            if (BuildVars.DEBUG_VERSION) {
+                FileLog.d("get file path cached null id=" + documentId + " dc=" + dc + " type=" + type + " path=" + null + " in " + (System.currentTimeMillis() - start) + "ms");
+            }
+            return null;
+        } else if (path != null) {
             if (BuildVars.DEBUG_VERSION) {
                 FileLog.d("get file path cached id=" + documentId + " dc=" + dc + " type=" + type + " path=" + path + " in " + (System.currentTimeMillis() - start) + "ms");
             }
             return path;
         }
-        if (dispatchQueue != null && dispatchQueue.getHandler() != null && Thread.currentThread() == dispatchQueue.getHandler().getLooper().getThread()) {
+        if (dispatchQueue != null && Thread.currentThread() == dispatchQueue) {
             useQueue = false;
         }
         if (useQueue) {
@@ -207,6 +213,8 @@ public class FilePathDatabase {
             }
             if (res[0] != null) {
                 cache.put(key, res[0]);
+            } else {
+                cache.put(key, NULL_PATH);
             }
             return res[0];
         } else {
@@ -232,6 +240,8 @@ public class FilePathDatabase {
             }
             if (res != null) {
                 cache.put(key, res);
+            } else {
+                cache.put(key, NULL_PATH);
             }
             return res;
         }
@@ -287,7 +297,7 @@ public class FilePathDatabase {
                     cache.put(id + "_" + dc + "_" + type, path);
                 } else {
                     database.executeFast("DELETE FROM paths WHERE document_id = " + id + " AND dc_id = " + dc + " AND type = " + type).stepThis().dispose();
-                    cache.remove(id + "_" + dc + "_" + type);
+                    cache.put(id + "_" + dc + "_" + type, NULL_PATH);
                 }
             } catch (SQLiteException e) {
                 FileLog.e(e);
@@ -361,14 +371,18 @@ public class FilePathDatabase {
         boolean[] res = new boolean[]{false};
         postRunnable(() -> {
             ensureDatabaseCreated();
+            SQLiteCursor cursor = null;
             try {
-                SQLiteCursor cursor = database.queryFinalized("SELECT document_id FROM paths WHERE path = '" + path + "'");
+                cursor = database.queryFinalized("SELECT document_id FROM paths WHERE path = ?", path);
                 if (cursor.next()) {
                     res[0] = true;
                 }
             } catch (Exception e) {
                 FileLog.e(e);
             } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
                 syncLatch.countDown();
             }
         });
@@ -418,7 +432,7 @@ public class FilePathDatabase {
         int messageType = 0;
         SQLiteCursor cursor = null;
         try {
-            cursor = database.queryFinalized("SELECT dialog_id, message_id, message_type FROM paths_by_dialog_id WHERE path = '" + shield(file.getPath()) + "'");
+            cursor = database.queryFinalized("SELECT dialog_id, message_id, message_type FROM paths_by_dialog_id WHERE path = ?", shield(file.getPath()));
             if (cursor.next()) {
                 dialogId = cursor.longValue(0);
                 messageId = cursor.intValue(1);
@@ -441,22 +455,29 @@ public class FilePathDatabase {
         return path.replace("'","").replace("\"","");
     }
 
-    public DispatchQueue getQueue() {
+    public DispatchQueue2 getQueue() {
         ensureQueueExist();
         return dispatchQueue;
     }
 
     public void removeFiles(List<CacheModel.FileInfo> filesToRemove) {
         postRunnable(() -> {
+            SQLitePreparedStatement state = null;
             try {
                 ensureDatabaseCreated();
                 database.beginTransaction();
+                state = database.executeFast("DELETE FROM paths_by_dialog_id WHERE path = ?");
                 for (int i = 0; i < filesToRemove.size(); i++) {
-                    database.executeFast("DELETE FROM paths_by_dialog_id WHERE path = '" + shield(filesToRemove.get(i).file.getPath()) + "'").stepThis().dispose();
+                    state.requery();
+                    state.bindString(1, shield(filesToRemove.get(i).file.getPath()));
+                    state.step();
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
             } finally {
+                if (state != null) {
+                    state.dispose();
+                }
                 database.commitTransaction();
             }
         });
@@ -509,7 +530,7 @@ public class FilePathDatabase {
         if (dispatchQueue == null) {
             synchronized (this) {
                 if (dispatchQueue == null) {
-                    dispatchQueue = new DispatchQueue("files_database_queue_" + currentAccount);
+                    dispatchQueue = new DispatchQueue2("files_database_queue_" + currentAccount);
                     dispatchQueue.setPriority(Thread.MAX_PRIORITY);
                 }
             }
@@ -521,14 +542,18 @@ public class FilePathDatabase {
         boolean[] res = new boolean[]{false};
         postRunnable(() -> {
             ensureDatabaseCreated();
+            SQLiteCursor cursor = null;
             try {
-                SQLiteCursor cursor = database.queryFinalized("SELECT flags FROM paths WHERE path = '" + path + "'");
+                cursor = database.queryFinalized("SELECT flags FROM paths WHERE path = ?", path);
                 if (cursor.next()) {
                     res[0] = (cursor.intValue(0) & FLAG_LOCALLY_CREATED) != 0;
                 }
             } catch (Exception e) {
                 FileLog.e(e);
             } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
                 syncLatch.countDown();
             }
         });

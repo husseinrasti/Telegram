@@ -36,7 +36,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -50,6 +52,7 @@ import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.ImageLocation;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -62,10 +65,12 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
+import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -81,12 +86,9 @@ import org.telegram.ui.Components.BackgroundGradientDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.CircularProgressDrawable;
 import org.telegram.ui.Components.ColoredImageSpan;
-import org.telegram.ui.Components.CombinedDrawable;
-import org.telegram.ui.Components.CrossfadeDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
-import org.telegram.ui.Components.HintView;
+import org.telegram.ui.Stories.recorder.HintView2;
 import org.telegram.ui.Components.ImageUpdater;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.MotionBackgroundDrawable;
@@ -97,6 +99,7 @@ import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -104,10 +107,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class PrivacyControlActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, ImageUpdater.ImageUpdaterDelegate {
 
     private ListAdapter listAdapter;
-    private CrossfadeDrawable doneButtonDrawable;
-    private View doneButton;
+    private SimpleActionBarDoneButton doneButton;
     private RecyclerListView listView;
     private MessageCell messageCell;
+    // the hint of the preview is over the list, not in it: the glass of the screen captures the list
+    private HintView2 previewHint;
+    private final int[] previewHintLocation = new int[2];
 
     private int initialRulesType;
     private int initialRulesSubType;
@@ -115,10 +120,12 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     private ArrayList<Long> initialMinus = new ArrayList<>();
     private final boolean[] initialPlusPremium = new boolean[4];
     private final boolean[] initialPlusMiniapps = new boolean[4];
+    private final boolean[] initialPlusChannels = new boolean[4];
 
     private int rulesType;
     private final boolean[] currentPlusPremium = new boolean[4];
     private final boolean[] currentPlusMiniapps = new boolean[4];
+    private final boolean[] currentPlusChannels = new boolean[4];
     private ArrayList<Long> currentPlus;
     private ArrayList<Long> currentMinus;
 
@@ -130,11 +137,14 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
 
     private boolean prevSubtypeContacts;
 
+    @Keep
     private int setBirthdayRow;
     private int messageRow;
     private int sectionRow;
+    @Keep
     private int everybodyRow;
     private int myContactsRow;
+    @Keep
     private int nobodyRow;
     private int detailRow;
     private int detailRow2;
@@ -146,27 +156,34 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     private int phoneEverybodyRow;
     private int phoneContactsRow;
     private int phoneDetailRow;
+    @Keep
     private int photoForRestRow;
+    @Keep
     private int currentPhotoForRestRow;
     private int photoForRestDescriptionRow;
     private int p2pSectionRow;
     private int p2pRow;
     private int p2pDetailRow;
+    @Keep
     private int readRow;
     private int readDetailRow;
     private int readPremiumRow;
     private int readPremiumDetailRow;
     private int payRow;
     private int priceHeaderRow;
+    @Keep
     private int priceRow;
     private int priceButtonRow;
     private int priceInfoRow;
+    @Keep
     private int showGiftIconRow;
     private int showGiftIconInfoRow;
+    @Keep
     private int giftTypesHeaderRow;
     private int giftTypeUnlimitedRow;
     private int giftTypeLimitedRow;
     private int giftTypeUniqueRow;
+    private int giftTypeChannelsRow;
     private int giftTypePremiumRow;
     private int giftTypesInfoRow;
     private int rowCount;
@@ -186,6 +203,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     public final static int PRIVACY_RULES_TYPE_MESSAGES = 10;
     public final static int PRIVACY_RULES_TYPE_BIRTHDAY = 11;
     public final static int PRIVACY_RULES_TYPE_GIFTS = 12;
+    public final static int PRIVACY_RULES_TYPE_MUSIC = 14;
 
     public final static int TYPE_EVERYBODY = 0;
     public final static int TYPE_NOBODY = 1;
@@ -214,6 +232,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     private boolean selectedGiftLimitedValue;
     private boolean currentGiftUniqueValue;
     private boolean selectedGiftUniqueValue;
+    private boolean currentGiftChannelsValue;
+    private boolean selectedGiftChannelsValue;
     private boolean currentGiftPremiumValue;
     private boolean selectedGiftPremiumValue;
 
@@ -317,7 +337,6 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         private ChatMessageCell cell;
         private Drawable backgroundDrawable;
         private Drawable shadowDrawable;
-        private HintView hintView;
         private MessageObject messageObject;
 
         public MessageCell(Context context) {
@@ -358,16 +377,20 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             cell.setFullyDraw(true);
             cell.setMessageObject(messageObject, null, false, false, false);
             addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-            hintView = new HintView(context, 1, true);
-            addView(hintView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 19, 0, 19, 0));
         }
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
             super.dispatchDraw(canvas);
-            hintView.showForMessageCell(cell, false);
+            updatePreviewHint();
         }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            updatePreviewHint();
+        }
+
 
         @Override
         protected void onDraw(Canvas canvas) {
@@ -412,13 +435,16 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 super.onDraw(canvas);
             }
 
-            shadowDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
-            shadowDrawable.draw(canvas);
+            if (!(getParent() instanceof RecyclerListView && ((RecyclerListView) getParent()).hasSections())) {
+                shadowDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
+                shadowDrawable.draw(canvas);
+            }
         }
 
         @Override
         protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
+            updatePreviewHint();
             if (backgroundGradientDisposable != null) {
                 backgroundGradientDisposable.dispose();
                 backgroundGradientDisposable = null;
@@ -463,7 +489,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             ContactsController.getInstance(currentAccount).loadPrivacySettings();
         }
         if (rulesType == PRIVACY_RULES_TYPE_PHOTO) {
-            imageUpdater = new ImageUpdater(false, ImageUpdater.FOR_TYPE_USER, true);
+            imageUpdater = new ImageUpdater(true, ImageUpdater.FOR_TYPE_USER, true);
             imageUpdater.parentFragment = this;
             imageUpdater.setDelegate(this);
             TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().clientUserId);
@@ -483,9 +509,9 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         super.onFragmentCreate();
         checkPrivacy();
         updateRows(false);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.privacyRulesUpdated);
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewWallpapper);
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didSetNewWallpapper);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
         return true;
     }
 
@@ -500,43 +526,50 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     private int shakeDp = 4;
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         if (rulesType == PRIVACY_RULES_TYPE_FORWARDS) {
             messageCell = new MessageCell(context);
         }
 
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         if (rulesType == PRIVACY_RULES_TYPE_PHONE) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyPhone));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyPhone));
         } else if (rulesType == PRIVACY_RULES_TYPE_FORWARDS) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyForwards));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyForwards));
         } else if (rulesType == PRIVACY_RULES_TYPE_PHOTO) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyProfilePhoto));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyProfilePhoto));
         } else if (rulesType == PRIVACY_RULES_TYPE_BIO) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyBio));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyBio));
+        } else if (rulesType == PRIVACY_RULES_TYPE_MUSIC) {
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyMusic));
         } else if (rulesType == PRIVACY_RULES_TYPE_P2P) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyP2P));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyP2P));
         } else if (rulesType == PRIVACY_RULES_TYPE_CALLS) {
-            actionBar.setTitle(LocaleController.getString(R.string.Calls));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.Calls));
         } else if (rulesType == PRIVACY_RULES_TYPE_INVITE) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyInvites));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyInvites));
         } else if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyVoiceMessages));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyVoiceMessages));
         } else if (rulesType == PRIVACY_RULES_TYPE_LASTSEEN) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyLastSeen));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyLastSeen));
         } else if (rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyMessages));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyMessages));
         } else if (rulesType == PRIVACY_RULES_TYPE_BIRTHDAY) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyBirthday));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyBirthday));
         } else if (rulesType == PRIVACY_RULES_TYPE_GIFTS) {
-            actionBar.setTitle(LocaleController.getString(R.string.PrivacyGifts));
+            simpleActionBar.setTitle(LocaleController.getString(R.string.PrivacyGifts));
         }
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
-                    if (checkDiscard()) {
+                    if (checkDiscard(true)) {
                         finishFragment();
                     }
                 } else if (id == done_button) {
@@ -545,35 +578,40 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             }
         });
 
-        ActionBarMenu menu = actionBar.createMenu();
+        SimpleActionBarMenu menu = simpleActionBar.createMenu();
 
-        final Drawable checkmark = context.getResources().getDrawable(R.drawable.ic_ab_done).mutate();
-        checkmark.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultIcon), PorterDuff.Mode.MULTIPLY));
-        doneButtonDrawable = new CrossfadeDrawable(checkmark, new CircularProgressDrawable(Theme.getColor(Theme.key_actionBarDefaultIcon)));
-        doneButton = menu.addItemWithWidth(done_button, doneButtonDrawable, dp(56), LocaleController.getString(R.string.Done));
-        boolean hasChanges = hasChanges();
-        doneButton.setAlpha(hasChanges ? 1.0f : 0.0f);
-        doneButton.setScaleX(hasChanges ? 1.0f : 0.0f);
-        doneButton.setScaleY(hasChanges ? 1.0f : 0.0f);
-        doneButton.setEnabled(hasChanges);
+        doneButton = simpleActionBar.createDoneButton(done_button, LocaleController.getString(R.string.Save));
+        doneButton.setActive(hasChanges(), false);
 
         listAdapter = new ListAdapter(context);
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
-        listView = new RecyclerListView(context) {
-            @Override
-            protected void dispatchDraw(Canvas canvas) {
-                drawSectionBackground(canvas, shareSectionRow, shareDetailRow - 1, getThemedColor(Theme.key_windowBackgroundWhite));
-                super.dispatchDraw(canvas);
-            }
-        };
+        listView = new RecyclerListView(context);
+        listView.setSections();
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
+        listView.setSectionsDrawBackground(true);
         listView.setVerticalScrollBarEnabled(false);
         ((DefaultItemAnimator) listView.getItemAnimator()).setDelayAnimations(false);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        if (messageCell != null) {
+            previewHint = new HintView2(context, HintView2.DIRECTION_TOP)
+                .setMultilineText(true)
+                .setMaxWidth(250)
+                .setDuration(-1)
+                .setInnerPadding(11, 6, 11, 7)
+                .setHideByTouch(false);
+            previewHint.setPadding(dp(19), 0, dp(19), 0);
+            previewHint.setGlass(getBaseSimpleGlass().factory);
+            frameLayout.addView(previewHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 150, Gravity.TOP | Gravity.FILL_HORIZONTAL));
+            listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override
+                public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                    updatePreviewHint();
+                }
+            });
+        }
         listView.setAdapter(listAdapter);
         listView.setOnItemClickListener((view, position) -> {
             if (position == currentPhotoForRestRow) {
@@ -625,7 +663,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     cameraDrawable.setCustomEndFrame(43);
                     setAvatarCell.imageView.playAnimation();
                 }
-            } else if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && (position == myContactsRow && !getMessagesController().newNoncontactPeersRequirePremiumWithoutOwnpremium) && !getUserConfig().isPremium()) {
+            } else if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && (position == myContactsRow && !getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get()) && !getUserConfig().isPremium()) {
                 BulletinFactory.of(this).createSimpleBulletin(
                     R.raw.star_premium_2,
                     LocaleController.getString(R.string.OptionPremiumRequiredTitle),
@@ -800,6 +838,23 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     updateRows(true);
                     AndroidUtilities.updateVisibleRows(listView);
                 }
+            } else if (position == giftTypeChannelsRow) {
+                if (selectedGiftChannelsValue && !getUserConfig().isPremium()) {
+                    AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
+                    showPremiumBulletin();
+                    return;
+                }
+                final boolean wereDisabled = areAllStarGiftsDisabled();
+                selectedGiftChannelsValue = !selectedGiftChannelsValue;
+                updateDoneButton();
+                ((TextCheckCell) view).setChecked(selectedGiftChannelsValue);
+                if (selectedGiftChannelsValue && !getUserConfig().isPremium()) {
+                    ((TextCheckCell) view).setCheckBoxIcon(R.drawable.permission_locked);
+                }
+                if (wereDisabled != areAllStarGiftsDisabled()) {
+                    updateRows(true);
+                    AndroidUtilities.updateVisibleRows(listView);
+                }
             } else if (position == giftTypePremiumRow) {
                 if (selectedGiftPremiumValue && !getUserConfig().isPremium()) {
                     AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
@@ -836,6 +891,12 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         return fragmentView;
     }
 
+    @Nullable
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
     private void showPremiumBulletin() {
         BulletinFactory.of(this).createSimpleBulletin(
             R.raw.star_premium_2,
@@ -860,13 +921,11 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     }
 
     private void updateDoneButton() {
-        boolean hasChanges = hasChanges();
-        doneButton.setEnabled(hasChanges);
-        doneButton.animate().alpha(hasChanges ? 1.0f : 0.0f).scaleX(hasChanges ? 1.0f : 0.0f).scaleY(hasChanges ? 1.0f : 0.0f).setDuration(180).start();
+        doneButton.setActive(hasChanges(), true);
     }
 
     private void finished() {
-        doneButtonDrawable.animateToProgress(0.0f);
+        doneButton.setLoading(false, true);
         if ((rulesType == PRIVACY_RULES_TYPE_MESSAGES || rulesType == PRIVACY_RULES_TYPE_INVITE || rulesType == PRIVACY_RULES_TYPE_CALLS) && currentType != TYPE_EVERYBODY) {
             final TLRPC.GlobalPrivacySettings globalSettings = ContactsController.getInstance(currentAccount).getGlobalPrivacySettings();
             if (globalSettings != null && (globalSettings.new_noncontact_peers_require_premium || globalSettings.noncontact_peers_paid_stars > 0)) {
@@ -1022,6 +1081,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             req.key = new TLRPC.TL_inputPrivacyKeyProfilePhoto();
         } else if (rulesType == PRIVACY_RULES_TYPE_BIO) {
             req.key = new TLRPC.TL_inputPrivacyKeyAbout();
+        } else if (rulesType == PRIVACY_RULES_TYPE_MUSIC) {
+            req.key = new TLRPC.TL_inputPrivacyKeySavedMusic();
         } else if (rulesType == PRIVACY_RULES_TYPE_P2P) {
             req.key = new TLRPC.TL_inputPrivacyKeyPhoneP2P();
         } else if (rulesType == PRIVACY_RULES_TYPE_CALLS) {
@@ -1167,6 +1228,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     currentGiftUnlimitedValue = !(settings.disallowed_stargifts.disallow_unlimited_stargifts = req2.settings.disallowed_stargifts.disallow_unlimited_stargifts);
                     currentGiftLimitedValue = !(settings.disallowed_stargifts.disallow_limited_stargifts = req2.settings.disallowed_stargifts.disallow_limited_stargifts);
                     currentGiftUniqueValue = !(settings.disallowed_stargifts.disallow_unique_stargifts = req2.settings.disallowed_stargifts.disallow_unique_stargifts);
+                    currentGiftChannelsValue = !(settings.disallowed_stargifts.disallow_stargifts_from_channels = req2.settings.disallowed_stargifts.disallow_stargifts_from_channels);
                     currentGiftPremiumValue = !(settings.disallowed_stargifts.disallow_premium_gifts = req2.settings.disallowed_stargifts.disallow_premium_gifts);
                 }
                 if (pendingRequests.decrementAndGet() == 0) {
@@ -1176,7 +1238,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         }
 
         if (pendingRequests.get() > 0) {
-            doneButtonDrawable.animateToProgress(1.0f);
+            doneButton.setLoading(true, true);
         }
     }
 
@@ -1202,7 +1264,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             currentMinus = new ArrayList<>();
             currentPlus = new ArrayList<>();
             if (settings != null && (settings.flags & 32) != 0) {
-                initialStars = currentStars = Utilities.clamp(settings.noncontact_peers_paid_stars, getMessagesController().starsPaidMessageAmountMax, 1);
+                initialStars = currentStars = Utilities.clamp(settings.noncontact_peers_paid_stars, getMessagesController().config.starsPaidMessageAmountMax.get(), 1);
                 initialRulesType = currentType = TYPE_PAY;
             } else {
                 initialStars = currentStars = 10;
@@ -1234,6 +1296,10 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         currentPlusMiniapps[TYPE_NOBODY] =    initialPlusMiniapps[TYPE_NOBODY] =    rulesType == PRIVACY_RULES_TYPE_GIFTS;
         currentPlusMiniapps[TYPE_CONTACTS] =  initialPlusMiniapps[TYPE_CONTACTS] =  false;
         currentPlusMiniapps[TYPE_PAY] =       initialPlusMiniapps[TYPE_PAY] =  false;
+        currentPlusChannels[TYPE_EVERYBODY] = initialPlusChannels[TYPE_EVERYBODY] = false;
+        currentPlusChannels[TYPE_NOBODY] =    initialPlusChannels[TYPE_NOBODY] =    rulesType == PRIVACY_RULES_TYPE_GIFTS;
+        currentPlusChannels[TYPE_CONTACTS] =  initialPlusChannels[TYPE_CONTACTS] =  false;
+        currentPlusChannels[TYPE_PAY] =       initialPlusChannels[TYPE_PAY] =  false;
         currentPlus = new ArrayList<>();
         currentMinus = new ArrayList<>();
         ArrayList<TLRPC.PrivacyRule> privacyRules = ContactsController.getInstance(currentAccount).getPrivacyRules(rulesType);
@@ -1243,6 +1309,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             int type = -1;
             boolean premium = false;
             Boolean miniapps = null;
+            Boolean channels = null;
             boolean hadAllowContacts = false;
             for (int a = 0; a < privacyRules.size(); a++) {
                 TLRPC.PrivacyRule rule = privacyRules.get(a);
@@ -1295,11 +1362,9 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             int a = currentType == TYPE_CONTACTS ? 0 : 1;
             currentPlusPremium[a] = initialPlusPremium[a] = premium;
             currentPlusMiniapps[currentType] = initialPlusMiniapps[currentType] = miniapps != null;
+            currentPlusChannels[currentType] = initialPlusChannels[currentType] = channels != null;
             if (doneButton != null) {
-                doneButton.setAlpha(0.0f);
-                doneButton.setScaleX(0.0f);
-                doneButton.setScaleY(0.0f);
-                doneButton.setEnabled(false);
+                doneButton.setActive(false, false);
             }
         }
         initialPlus.clear();
@@ -1342,11 +1407,13 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 currentGiftUnlimitedValue = selectedGiftUnlimitedValue = !privacySettings.disallowed_stargifts.disallow_unlimited_stargifts;
                 currentGiftLimitedValue = selectedGiftLimitedValue = !privacySettings.disallowed_stargifts.disallow_limited_stargifts;
                 currentGiftUniqueValue = selectedGiftUniqueValue = !privacySettings.disallowed_stargifts.disallow_unique_stargifts;
+                currentGiftChannelsValue = selectedGiftChannelsValue = !privacySettings.disallowed_stargifts.disallow_stargifts_from_channels;
                 currentGiftPremiumValue = selectedGiftPremiumValue = !privacySettings.disallowed_stargifts.disallow_premium_gifts;
             } else {
                 currentGiftUnlimitedValue = selectedGiftUnlimitedValue = true;
                 currentGiftLimitedValue = selectedGiftLimitedValue = true;
                 currentGiftUniqueValue = selectedGiftUniqueValue = true;
+                currentGiftChannelsValue = selectedGiftChannelsValue = true;
                 currentGiftPremiumValue = selectedGiftPremiumValue = true;
             }
         }
@@ -1358,7 +1425,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         if (rulesType == PRIVACY_RULES_TYPE_LASTSEEN && (currentType != TYPE_EVERYBODY || currentMinus != null && !currentMinus.isEmpty()) && currentReadValue != selectedReadValue) {
             return true;
         }
-        if (rulesType == PRIVACY_RULES_TYPE_GIFTS && (currentGiftIconValue != selectedGiftIconValue || currentGiftLimitedValue != selectedGiftLimitedValue || currentGiftUnlimitedValue != selectedGiftUnlimitedValue || currentGiftUniqueValue != selectedGiftUniqueValue || currentGiftPremiumValue != selectedGiftPremiumValue)) {
+        if (rulesType == PRIVACY_RULES_TYPE_GIFTS && (currentGiftIconValue != selectedGiftIconValue || currentGiftLimitedValue != selectedGiftLimitedValue || currentGiftUnlimitedValue != selectedGiftUnlimitedValue || currentGiftUniqueValue != selectedGiftUniqueValue || currentGiftChannelsValue != selectedGiftChannelsValue || currentGiftPremiumValue != selectedGiftPremiumValue)) {
             return true;
         }
         if (initialRulesType != currentType) {
@@ -1437,6 +1504,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         giftTypeUnlimitedRow = -1;
         giftTypeLimitedRow = -1;
         giftTypeUniqueRow = -1;
+        giftTypeChannelsRow = -1;
         giftTypePremiumRow = -1;
         giftTypesInfoRow = -1;
 
@@ -1460,6 +1528,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         if (
             rulesType == PRIVACY_RULES_TYPE_PHOTO ||
             rulesType == PRIVACY_RULES_TYPE_BIO ||
+            rulesType == PRIVACY_RULES_TYPE_MUSIC ||
             rulesType == PRIVACY_RULES_TYPE_LASTSEEN ||
             rulesType == PRIVACY_RULES_TYPE_CALLS ||
             rulesType == PRIVACY_RULES_TYPE_P2P ||
@@ -1472,7 +1541,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         ) {
             nobodyRow = rowCount++;
         }
-        if (getMessagesController().starsPaidMessagesAvailable && rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
+        if (getMessagesController().config.starsPaidMessagesAvailable.get() && rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
             payRow = rowCount++;
         }
         if (rulesType == PRIVACY_RULES_TYPE_PHONE && currentType == TYPE_NOBODY) {
@@ -1538,6 +1607,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             giftTypeLimitedRow = rowCount++;
             giftTypeUnlimitedRow = rowCount++;
             giftTypeUniqueRow = rowCount++;
+            giftTypeChannelsRow = rowCount++;
             giftTypePremiumRow = rowCount++;
             giftTypesInfoRow = rowCount++;
         }
@@ -1590,17 +1660,41 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         }
     }
 
+    /** Under the name of the forward in the preview, as the old hint was; hidden with the preview. */
+    private void updatePreviewHint() {
+        if (previewHint == null || messageCell == null || fragmentView == null) {
+            return;
+        }
+        if (messageCell.getParent() != listView || !messageCell.isAttachedToWindow()) {
+            previewHint.hide(false);
+            return;
+        }
+        messageCell.getLocationInWindow(previewHintLocation);
+        final int cellX = previewHintLocation[0], cellY = previewHintLocation[1];
+        fragmentView.getLocationInWindow(previewHintLocation);
+        previewHint.showAt(
+            cellX - previewHintLocation[0] + messageCell.cell.getLeft() + messageCell.cell.getForwardNameCenterX(),
+            cellY - previewHintLocation[1] + messageCell.getPaddingTop() + dp(44),
+            false);
+    }
+
+    private void setPreviewHintText(CharSequence text) {
+        if (previewHint != null) {
+            previewHint.setText(text);
+        }
+    }
+
     private void setMessageText() {
         if (messageCell != null) {
             messageCell.messageObject.messageOwner.fwd_from.from_id = new TLRPC.TL_peerUser();
             if (currentType == TYPE_EVERYBODY) {
-                messageCell.hintView.setOverrideText(LocaleController.getString(R.string.PrivacyForwardsEverybody));
+                setPreviewHintText(LocaleController.getString(R.string.PrivacyForwardsEverybody));
                 messageCell.messageObject.messageOwner.fwd_from.from_id.user_id = 1;
             } else if (currentType == TYPE_NOBODY) {
-                messageCell.hintView.setOverrideText(LocaleController.getString(R.string.PrivacyForwardsNobody));
+                setPreviewHintText(LocaleController.getString(R.string.PrivacyForwardsNobody));
                 messageCell.messageObject.messageOwner.fwd_from.from_id.user_id = 0;
             } else {
-                messageCell.hintView.setOverrideText(LocaleController.getString(R.string.PrivacyForwardsContacts));
+                setPreviewHintText(LocaleController.getString(R.string.PrivacyForwardsContacts));
                 messageCell.messageObject.messageOwner.fwd_from.from_id.user_id = 1;
             }
             messageCell.cell.forceResetMessageObject();
@@ -1626,8 +1720,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     }
 
     @Override
-    public boolean onBackPressed() {
-        return checkDiscard();
+    public boolean onBackPressed(boolean invoked) {
+        return checkDiscard(invoked);
     }
 
     private void processDone() {
@@ -1662,14 +1756,16 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         applyCurrentPrivacySettings();
     }
 
-    private boolean checkDiscard() {
-        if (doneButton.getAlpha() == 1.0f) {
-            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-            builder.setTitle(LocaleController.getString(R.string.UserRestrictionsApplyChanges));
-            builder.setMessage(LocaleController.getString(R.string.PrivacySettingsChangedAlert));
-            builder.setPositiveButton(LocaleController.getString(R.string.ApplyTheme), (dialogInterface, i) -> processDone());
-            builder.setNegativeButton(LocaleController.getString(R.string.PassportDiscard), (dialog, which) -> finishFragment());
-            showDialog(builder.create());
+    private boolean checkDiscard(boolean invoked) {
+        if (doneButton.isActive()) {
+            if (invoked) {
+                final AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                builder.setTitle(LocaleController.getString(R.string.UserRestrictionsApplyChanges));
+                builder.setMessage(LocaleController.getString(R.string.PrivacySettingsChangedAlert));
+                builder.setPositiveButton(LocaleController.getString(R.string.ApplyTheme), (dialogInterface, i) -> processDone());
+                builder.setNegativeButton(LocaleController.getString(R.string.PassportDiscard), (dialog, which) -> finishFragment());
+                showDialog(builder.create());
+            }
             return false;
         }
         return true;
@@ -1677,7 +1773,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
 
     @Override
     public boolean canBeginSlide() {
-        return checkDiscard();
+        return checkDiscard(true);
     }
 
     private class ListAdapter extends RecyclerListView.SelectionAdapter {
@@ -1692,7 +1788,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             int position = holder.getAdapterPosition();
             return position == p2pRow && !ContactsController.getInstance(currentAccount).getLoadingPrivacyInfo(ContactsController.PRIVACY_RULES_TYPE_P2P) ||
                     position == currentPhotoForRestRow || position == photoForRestDescriptionRow || position == photoForRestRow || position == readRow || position == showGiftIconRow || position == readPremiumRow ||
-                    position == giftTypeUniqueRow || position == giftTypePremiumRow || position == giftTypeLimitedRow || position == giftTypeUnlimitedRow ||
+                    position == giftTypeUniqueRow || position == giftTypeChannelsRow || position == giftTypePremiumRow || position == giftTypeLimitedRow || position == giftTypeUnlimitedRow ||
                     (rulesType != PRIVACY_RULES_TYPE_GIFTS || !areAllStarGiftsDisabled()) && (position == nobodyRow || position == myContactsRow || position == payRow || position == everybodyRow || position == neverShareRow || position == alwaysShareRow);
         }
 
@@ -1708,18 +1804,15 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 case 0:
                     view = new TextSettingsCell(mContext);
                     ((TextSettingsCell) view).setCanDisable(true);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
                 case 1:
                     view = new TextInfoPrivacyCell(mContext);
                     break;
                 case 2:
                     view = new HeaderCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
                 case 3:
                     view = new RadioCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
                 case 4:
                     view = messageCell;
@@ -1727,10 +1820,6 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 case 5:
                 default:
                     view = new ShadowSectionCell(mContext);
-                    Drawable drawable = Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
-                    CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
-                    combinedDrawable.setFullsize(true);
-                    view.setBackgroundDrawable(combinedDrawable);
                     break;
                 case 6:
                     setAvatarCell = new TextCell(getContext());
@@ -1741,10 +1830,9 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     }
                     setAvatarCell.setBackgroundDrawable(Theme.getSelectorDrawable(false));
                     setAvatarCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
-                    cameraDrawable = new RLottieDrawable(R.raw.camera_outline, "" + R.raw.camera_outline, dp(50), dp(50), false, null);
+                    cameraDrawable = new RLottieDrawable(R.raw.camera_outline, dp(50), dp(50), false, null);
                     setAvatarCell.imageView.setTranslationX(-dp(8));
                     setAvatarCell.imageView.setAnimation(cameraDrawable);
-                    setAvatarCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     view = setAvatarCell;
                     break;
                 case 7:
@@ -1778,22 +1866,19 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     oldPhotoCell.getImageView().setVisibility(View.VISIBLE);
                     oldPhotoCell.setBackgroundDrawable(Theme.getSelectorDrawable(false));
                     oldPhotoCell.setColors(Theme.key_text_RedRegular, Theme.key_text_RedRegular);
-                    oldPhotoCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     view = oldPhotoCell;
                     break;
                 case 8:
                     TextCheckCell textCheckCell = new TextCheckCell(mContext, resourceProvider);
-                    textCheckCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     view = textCheckCell;
                     break;
                 case 9:
                     SlideIntChooseView cell = new SlideIntChooseView(mContext, resourceProvider);
-                    cell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     view = cell;
                     break;
                 case 10:
                     final FrameLayout frameLayout = new FrameLayout(mContext);
-                    final ButtonWithCounterView button = new ButtonWithCounterView(mContext, resourceProvider);
+                    final ButtonWithCounterView button = new ButtonWithCounterView(mContext, resourceProvider).setRound();
                     final ColoredImageSpan lockSpan = new ColoredImageSpan(R.drawable.msg_mini_lock3);
                     SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.PrivateMessagesChargePremiumLocked));
                     ssb.append(" l");
@@ -1803,7 +1888,6 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                         showDialog(new PremiumFeatureBottomSheet(PrivacyControlActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_MESSAGE_PRIVACY, false));
                     });
                     frameLayout.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 18, 0, 18, 16));
-                    frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     view = frameLayout;
                     break;
             }
@@ -1831,7 +1915,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             switch (holder.getItemViewType()) {
                 case 0:
                     TextSettingsCell textCell = (TextSettingsCell) holder.itemView;
-                    textCell.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+                    ThemeBind.textColor(textCell.getTextView(), Theme.key_windowBackgroundWhiteBlackText, PrivacyControlActivity.this.getResourceProvider());
                     if (position == alwaysShareRow) {
                         String value;
                         if (currentPlus.size() != 0) {
@@ -1857,7 +1941,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                         }
                         if (rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
                             textCell.setTextAndValue(getString(R.string.PrivateMessagesExceptions), value, false);
-                        } else if (rulesType != PRIVACY_RULES_TYPE_LASTSEEN && rulesType != PRIVACY_RULES_TYPE_PHOTO && rulesType != PRIVACY_RULES_TYPE_BIO) {
+                        } else if (rulesType != PRIVACY_RULES_TYPE_LASTSEEN && rulesType != PRIVACY_RULES_TYPE_PHOTO && rulesType != PRIVACY_RULES_TYPE_BIO && rulesType != PRIVACY_RULES_TYPE_MUSIC) {
                             textCell.setTextAndValue(LocaleController.getString(R.string.AlwaysAllow), value, neverShareRow != -1);
                         } else {
                             textCell.setTextAndValue(LocaleController.getString(R.string.AlwaysShareWith), value, neverShareRow != -1);
@@ -1880,7 +1964,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                                 value = formatString(R.string.PrivacyValueBotsAnd, value);
                             }
                         }
-                        if (rulesType != PRIVACY_RULES_TYPE_LASTSEEN && rulesType != PRIVACY_RULES_TYPE_PHOTO && rulesType != PRIVACY_RULES_TYPE_BIO) {
+                        if (rulesType != PRIVACY_RULES_TYPE_LASTSEEN && rulesType != PRIVACY_RULES_TYPE_PHOTO && rulesType != PRIVACY_RULES_TYPE_BIO && rulesType != PRIVACY_RULES_TYPE_MUSIC) {
                             textCell.setTextAndValue(LocaleController.getString(R.string.NeverAllow), value, false);
                         } else {
                             textCell.setTextAndValue(LocaleController.getString(R.string.NeverShareWith), value, false);
@@ -1898,27 +1982,19 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                         textCell.setTextAndValue(LocaleController.getString(R.string.PrivacyP2P2), value, false);
                     } else if (position == readPremiumRow) {
                         textCell.setText(LocaleController.getString(getUserConfig().isPremium() ? R.string.PrivacyLastSeenPremiumForPremium : R.string.PrivacyLastSeenPremium), false);
-                        textCell.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText));
+                        ThemeBind.textColor(textCell.getTextView(), Theme.key_windowBackgroundWhiteBlueText, PrivacyControlActivity.this.getResourceProvider());
                     }
                     break;
                 case 1:
                     TextInfoPrivacyCell privacyCell = (TextInfoPrivacyCell) holder.itemView;
-                    int backgroundResId = 0;
                     if (position == detailRow2) {
                         privacyCell.setText(getString(R.string.PrivateMessagesChargePriceInfo));
-                        backgroundResId = R.drawable.greydivider;
                     } else if (position == detailRow && rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
                         privacyCell.setText(AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.PrivacyMessagesInfo), () -> {
                             presentFragment(new PremiumPreviewFragment("noncontacts"));
                         }));
-                        backgroundResId = R.drawable.greydivider_bottom;
                     } else if (position == detailRow && rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES) {
                         privacyCell.setText(LocaleController.getString(R.string.PrivacyVoiceMessagesInfo));
-                        if (getUserConfig().isPremium()) {
-                            backgroundResId = R.drawable.greydivider;
-                        } else {
-                            backgroundResId = R.drawable.greydivider_bottom;
-                        }
                     } else if (position == setBirthdayRow) {
                         privacyCell.setText(AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.PrivacyBirthdaySet), () -> {
                             showDialog(AlertsCreator.createBirthdayPickerDialog(getContext(), getString(R.string.EditProfileBirthdayTitle), getString(R.string.EditProfileBirthdayButton), null, birthday -> {
@@ -1970,9 +2046,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
 
                                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.premiumPromoUpdated);
                                 updateRows(true);
-                            }, null, getResourceProvider()).create());
+                            }, null, false, false, getResourceProvider()).create());
                         }), true));
-                        backgroundResId = R.drawable.greydivider;
                     } else if (position == detailRow) {
                         if (rulesType == PRIVACY_RULES_TYPE_PHONE) {
                             if (prevSubtypeContacts = (currentType == TYPE_NOBODY && currentSubType == 1)) {
@@ -2005,6 +2080,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                             privacyCell.setText(LocaleController.getString(R.string.PrivacyProfilePhotoInfo));
                         } else if (rulesType == PRIVACY_RULES_TYPE_BIO) {
                             privacyCell.setText(LocaleController.getString(R.string.PrivacyBioInfo3));
+                        } else if (rulesType == PRIVACY_RULES_TYPE_MUSIC) {
+                            privacyCell.setText(LocaleController.getString(R.string.PrivacyMusicInfo3));
                         } else if (rulesType == PRIVACY_RULES_TYPE_BIRTHDAY) {
                             privacyCell.setText(LocaleController.getString(R.string.PrivacyBirthdayInfo));
                         } else if (rulesType == PRIVACY_RULES_TYPE_GIFTS) {
@@ -2018,7 +2095,6 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                         } else {
                             privacyCell.setText(LocaleController.getString(R.string.CustomHelp));
                         }
-                        backgroundResId = R.drawable.greydivider;
                     } else if (position == shareDetailRow) {
                         if (rulesType == PRIVACY_RULES_TYPE_PHONE) {
                             privacyCell.setText(LocaleController.getString(R.string.PrivacyPhoneInfo2));
@@ -2036,6 +2112,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                             privacyCell.setText(LocaleController.getString(R.string.CustomP2PInfo));
                         } else if (rulesType == PRIVACY_RULES_TYPE_BIO) {
                             privacyCell.setText(LocaleController.getString(R.string.PrivacyBioInfo));
+                        } else if (rulesType == PRIVACY_RULES_TYPE_MUSIC) {
+                            privacyCell.setText(LocaleController.getString(R.string.PrivacyMusicInfo));
                         } else if (rulesType == PRIVACY_RULES_TYPE_BIRTHDAY) {
                             privacyCell.setText(LocaleController.getString(R.string.PrivacyBirthdayInfo3));
                         } else if (rulesType == PRIVACY_RULES_TYPE_CALLS) {
@@ -2051,43 +2129,26 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                         } else {
                             privacyCell.setText(LocaleController.getString(R.string.CustomShareSettingsHelp));
                         }
-                        if (rulesType == PRIVACY_RULES_TYPE_CALLS || rulesType == PRIVACY_RULES_TYPE_LASTSEEN) {
-                            backgroundResId = R.drawable.greydivider;
-                        } else {
-                            backgroundResId = R.drawable.greydivider_bottom;
-                        }
-                    } else if (position == p2pDetailRow) {
-                        backgroundResId = R.drawable.greydivider_bottom;
                     } else if (position == photoForRestDescriptionRow) {
                         privacyCell.setText(LocaleController.getString(R.string.PhotoForRestDescription));
                     } else if (position == readDetailRow) {
                         privacyCell.setText(LocaleController.getString(R.string.HideReadTimeInfo));
-                        backgroundResId = readPremiumDetailRow == -1 ? R.drawable.greydivider_bottom : R.drawable.greydivider;
                     } else if (position == readPremiumDetailRow) {
                         privacyCell.setText(LocaleController.getString(getUserConfig().isPremium() ? R.string.PrivacyLastSeenPremiumInfoForPremium : R.string.PrivacyLastSeenPremiumInfo));
-                        backgroundResId = R.drawable.greydivider_bottom;
                     } else if (position == priceInfoRow) {
-                        final float revenuePercent = getMessagesController().starsPaidMessageCommissionPermille / 1000.0f;
-                        final String income = String.valueOf((int) ((currentStars * revenuePercent / 1000.0 * getMessagesController().starsUsdWithdrawRate1000)) / 100.0);
-                        privacyCell.setText(formatString(R.string.PrivateMessagesPriceInfo, percents(getMessagesController().starsPaidMessageCommissionPermille), income));
-                        backgroundResId = R.drawable.greydivider;
+                        final float revenuePercent = getMessagesController().config.starsPaidMessageCommissionPermille.get() / 1000.0f;
+                        final String income = String.valueOf((int) ((currentStars * revenuePercent / 1000.0 * getMessagesController().config.starsUsdWithdrawRate1000.get())) / 100.0);
+                        privacyCell.setText(formatString(R.string.PrivateMessagesPriceInfo, percents(getMessagesController().config.starsPaidMessageCommissionPermille.get()), income));
                     } else if (position == showGiftIconInfoRow) {
                         final SpannableString giftIcon = new SpannableString("g");
                         final ColoredImageSpan span = new ColoredImageSpan(R.drawable.msg_input_gift);
                         span.setScale(0.583f, 0.583f);
                         giftIcon.setSpan(span, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         privacyCell.setText(LocaleController.formatSpannable(R.string.PrivacyGiftsShowIconInfo, giftIcon));
-                        backgroundResId = R.drawable.greydivider;
                     } else if (position == giftTypesInfoRow) {
                         privacyCell.setText(LocaleController.getString(R.string.PrivacyGiftsTypeInfo));
-                        backgroundResId = R.drawable.greydivider_bottom;
                     }
-                    if (backgroundResId != 0) {
-                        Drawable drawable = Theme.getThemedDrawableByKey(mContext, backgroundResId, Theme.key_windowBackgroundGrayShadow);
-                        CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
-                        combinedDrawable.setFullsize(true);
-                        privacyCell.setBackgroundDrawable(combinedDrawable);
-                    }
+                    ThemeBind.backgroundColor(privacyCell, Theme.key_windowBackgroundGray);
                     break;
                 case 2:
                     HeaderCell headerCell = (HeaderCell) holder.itemView;
@@ -2100,6 +2161,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                             headerCell.setText(LocaleController.getString(R.string.PrivacyProfilePhotoTitle));
                         } else if (rulesType == PRIVACY_RULES_TYPE_BIO) {
                             headerCell.setText(LocaleController.getString(R.string.PrivacyBioTitle));
+                        } else if (rulesType == PRIVACY_RULES_TYPE_MUSIC) {
+                            headerCell.setText(LocaleController.getString(R.string.PrivacyMusicTitle));
                         } else if (rulesType == PRIVACY_RULES_TYPE_P2P) {
                             headerCell.setText(LocaleController.getString(R.string.P2PEnabledWith));
                         } else if (rulesType == PRIVACY_RULES_TYPE_CALLS) {
@@ -2144,7 +2207,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                                 radioCell.setText(LocaleController.getString(R.string.LastSeenEverybody), currentType == TYPE_EVERYBODY, true);
                             }
                         } else if (position == myContactsRow) {
-                            if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && !getUserConfig().isPremium() || rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getMessagesController().newNoncontactPeersRequirePremiumWithoutOwnpremium && !getUserConfig().isPremium()) {
+                            if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && !getUserConfig().isPremium() || rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get() && !getUserConfig().isPremium()) {
                                 radioCell.setRadioIcon(getContext().getResources().getDrawable(R.drawable.mini_switch_lock).mutate());
                             }
                             if (rulesType == PRIVACY_RULES_TYPE_P2P) {
@@ -2160,7 +2223,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                             }
                             radioCell.setText(getString(R.string.PrivateMessagesChargePrice), currentType == TYPE_PAY, false);
                         } else {
-                            if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && !getUserConfig().isPremium() || rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getMessagesController().newNoncontactPeersRequirePremiumWithoutOwnpremium && !getUserConfig().isPremium()) {
+                            if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && !getUserConfig().isPremium() || rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get() && !getUserConfig().isPremium()) {
                                 radioCell.setRadioIcon(getContext().getResources().getDrawable(R.drawable.mini_switch_lock).mutate());
                             }
                             if (rulesType == PRIVACY_RULES_TYPE_P2P) {
@@ -2196,6 +2259,9 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     } else if (position == giftTypeUniqueRow) {
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypeUnique), selectedGiftUniqueValue, true);
                         checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftUniqueValue ? R.drawable.permission_locked : 0);
+                    } else if (position == giftTypeChannelsRow) {
+                        checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypeFromChannels), selectedGiftChannelsValue, true);
+                        checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftChannelsValue ? R.drawable.permission_locked : 0);
                     } else if (position == giftTypePremiumRow) {
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypePremium), selectedGiftPremiumValue, false);
                         checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftPremiumValue ? R.drawable.permission_locked : 0);
@@ -2204,7 +2270,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 case 9:
                     SlideIntChooseView cell = (SlideIntChooseView) holder.itemView;
                     if (position == priceRow) {
-                        final int[] steps = SlideIntChooseView.cut(new int[] { 1, 10, 50, 100, 200, 250, 400, 500, 1000, 2500, 5000, 7500, 9000, 10_000 }, (int) getMessagesController().starsPaidMessageAmountMax);
+                        final int[] steps = SlideIntChooseView.cut(new int[] { 1, 10, 50, 100, 200, 250, 400, 500, 1000, 2500, 5000, 7500, 9000, 10_000 }, (int) getMessagesController().config.starsPaidMessageAmountMax.get());
                         final SlideIntChooseView.Options options = SlideIntChooseView.Options.make(1, steps, 20, (type, val) -> {
                             if (type == 0) {
                                 if (!getUserConfig().isPremium()) {
@@ -2225,7 +2291,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                             }
                             return LocaleController.formatNumber(val, ',');
                         });
-                        cell.set((int) Utilities.clamp(currentStars, getMessagesController().starsPaidMessageAmountMax, 1), options, newValue -> {
+                        cell.set((int) Utilities.clamp(currentStars, getMessagesController().config.starsPaidMessageAmountMax.get(), 1), options, newValue -> {
                             currentStars = newValue;
                             AndroidUtilities.updateVisibleRow(listView, priceInfoRow);
                             updateDoneButton();
@@ -2254,7 +2320,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 return 6;
             } else if (position == currentPhotoForRestRow) {
                 return 7;
-            } else if (position == readRow || position == showGiftIconRow || position == giftTypeUniqueRow || position == giftTypePremiumRow || position == giftTypeUnlimitedRow || position == giftTypeLimitedRow) {
+            } else if (position == readRow || position == showGiftIconRow || position == giftTypeUniqueRow || position == giftTypeChannelsRow || position == giftTypePremiumRow || position == giftTypeUnlimitedRow || position == giftTypeLimitedRow) {
                 return 8;
             } else if (position == priceRow) {
                 return 9;
@@ -2331,6 +2397,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             put(++pointer, giftTypeLimitedRow, sparseIntArray);
             put(++pointer, giftTypeUnlimitedRow, sparseIntArray);
             put(++pointer, giftTypeUniqueRow, sparseIntArray);
+            put(++pointer, giftTypeChannelsRow, sparseIntArray);
             put(++pointer, giftTypePremiumRow, sparseIntArray);
             put(++pointer, giftTypesInfoRow, sparseIntArray);
         }
@@ -2343,56 +2410,32 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     }
 
     @Override
+    public void onThemeColorsChanged() {
+        try {
+            if (messageCell != null) {
+                messageCell.invalidate();
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, HeaderCell.class, RadioCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
+//        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGray));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGray));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{RadioCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKBOX, new Class[]{RadioCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackground));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{RadioCell.class}, new String[]{"radioButton"}, null, null, null, Theme.key_radioBackgroundChecked));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgInDrawable, Theme.chat_msgInMediaDrawable}, null, Theme.key_chat_inBubble));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgInSelectedDrawable, Theme.chat_msgInMediaSelectedDrawable}, null, Theme.key_chat_inBubbleSelected));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, Theme.chat_msgInDrawable.getShadowDrawables(), null, Theme.key_chat_inBubbleShadow));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, Theme.chat_msgInMediaDrawable.getShadowDrawables(), null, Theme.key_chat_inBubbleShadow));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubble));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubbleGradient1));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubbleGradient2));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutDrawable, Theme.chat_msgOutMediaDrawable}, null, Theme.key_chat_outBubbleGradient3));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutSelectedDrawable, Theme.chat_msgOutMediaSelectedDrawable}, null, Theme.key_chat_outBubbleSelected));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, Theme.chat_msgOutDrawable.getShadowDrawables(), null, Theme.key_chat_outBubbleShadow));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, Theme.chat_msgOutMediaDrawable.getShadowDrawables(), null, Theme.key_chat_outBubbleShadow));
         themeDescriptions.add(new ThemeDescription(listView, 0, null, null, null, null, Theme.key_chat_messageTextIn));
         themeDescriptions.add(new ThemeDescription(listView, 0, null, null, null, null, Theme.key_chat_messageTextOut));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutCheckDrawable}, null, Theme.key_chat_outSentCheck));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutCheckSelectedDrawable}, null, Theme.key_chat_outSentCheckSelected));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutCheckReadDrawable, Theme.chat_msgOutHalfCheckDrawable}, null, Theme.key_chat_outSentCheckRead));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgOutCheckReadSelectedDrawable, Theme.chat_msgOutHalfCheckSelectedDrawable}, null, Theme.key_chat_outSentCheckReadSelected));
-        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, new Drawable[]{Theme.chat_msgMediaCheckDrawable, Theme.chat_msgMediaHalfCheckDrawable}, null, Theme.key_chat_mediaSentCheck));
         themeDescriptions.add(new ThemeDescription(listView, 0, null, null, null, null, Theme.key_chat_inReplyLine));
         themeDescriptions.add(new ThemeDescription(listView, 0, null, null, null, null, Theme.key_chat_outReplyLine));
         themeDescriptions.add(new ThemeDescription(listView, 0, null, null, null, null, Theme.key_chat_inReplyNameText));
@@ -2407,5 +2450,43 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         themeDescriptions.add(new ThemeDescription(listView, 0, null, null, null, null, Theme.key_chat_outTimeSelectedText));
 
         return themeDescriptions;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_chat_mediaSentCheck);
+        keys.add(Theme.key_chat_outSentCheckReadSelected);
+        keys.add(Theme.key_chat_outSentCheckRead);
+        keys.add(Theme.key_chat_outSentCheckSelected);
+        keys.add(Theme.key_chat_outSentCheck);
+        keys.add(Theme.key_chat_outBubbleShadow);
+        keys.add(Theme.key_chat_outBubbleSelected);
+        keys.add(Theme.key_chat_outBubbleGradient3);
+        keys.add(Theme.key_chat_outBubbleGradient2);
+        keys.add(Theme.key_chat_outBubbleGradient1);
+        keys.add(Theme.key_chat_outBubble);
+        keys.add(Theme.key_chat_inBubbleShadow);
+        keys.add(Theme.key_chat_inBubbleSelected);
+        keys.add(Theme.key_chat_inBubble);
+        keys.add(Theme.key_radioBackgroundChecked);
+        keys.add(Theme.key_radioBackground);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_windowBackgroundWhiteValueText);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefault);
+        keys.add(Theme.key_windowBackgroundWhite);
     }
 }

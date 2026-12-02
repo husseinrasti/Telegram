@@ -4,6 +4,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -27,6 +28,7 @@ import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.spoilers.SpoilersTextView;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
@@ -106,18 +108,18 @@ public class StickerEmptyView extends FrameLayout implements NotificationCenter.
 
         title.setTypeface(AndroidUtilities.bold());
         title.setTag(Theme.key_windowBackgroundWhiteBlackText);
-        title.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.textColor(title, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         title.setGravity(Gravity.CENTER);
 
         subtitle = new LinkSpanDrawable.LinksTextView(context);
         subtitle.setTag(Theme.key_windowBackgroundWhiteGrayText);
-        subtitle.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
-        subtitle.setLinkTextColor(getThemedColor(Theme.key_windowBackgroundWhiteLinkText));
+        ThemeBind.textColor(subtitle, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
+        ThemeBind.linkTextColor(subtitle, Theme.key_windowBackgroundWhiteLinkText, resourcesProvider);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         subtitle.setGravity(Gravity.CENTER);
 
-        button = new ButtonWithCounterView(context, resourcesProvider);
+        button = new ButtonWithCounterView(context, resourcesProvider).setRound();
         button.setVisibility(View.GONE);
 
         linearLayout.addView(stickerView, LayoutHelper.createLinear(117, 117, Gravity.CENTER_HORIZONTAL));
@@ -139,7 +141,7 @@ public class StickerEmptyView extends FrameLayout implements NotificationCenter.
         ((LinearLayout.LayoutParams) subtitle.getLayoutParams()).topMargin = AndroidUtilities.dp(12);
         TextView buttonTextView = new TextView(getContext());
         buttonTextView.setText(sting);
-        buttonTextView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider));
+        ThemeBind.textColor(buttonTextView, Theme.key_featuredStickers_buttonText, resourcesProvider);
         buttonTextView.setPadding(AndroidUtilities.dp(45), AndroidUtilities.dp(12), AndroidUtilities.dp(45), AndroidUtilities.dp(12));
         buttonTextView.setGravity(Gravity.CENTER);
         buttonTextView.setTypeface(AndroidUtilities.bold());
@@ -155,10 +157,13 @@ public class StickerEmptyView extends FrameLayout implements NotificationCenter.
         buttonLayout.setOnClickListener(v -> {
             AndroidUtilities.runOnUIThread(action, 100);
         });
-        buttonLayout.setBackground(
+        ThemeBind.selectorBackground(buttonLayout,
                 Theme.createSimpleSelectorRoundRectDrawable(dp(8),
                         Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
-                        ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider), 30))
+                        ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider), 30)),
+                ThemeBind.of(Theme.key_featuredStickers_addButton),
+                ThemeBind.alpha(Theme.key_featuredStickers_buttonText, 30),
+                resourcesProvider
         );
         ScaleStateListAnimator.apply(buttonLayout, 0.05f, 1.5f);
         buttonLayout.addView(buttonTextView);
@@ -191,15 +196,21 @@ public class StickerEmptyView extends FrameLayout implements NotificationCenter.
 
     public void setColors(int titleKey, int subtitleKey, int key1, int key2) {
         title.setTag(titleKey);
-        title.setTextColor(getThemedColor(titleKey));
+        ThemeBind.textColor(title, titleKey, resourcesProvider);
 
         subtitle.setTag(subtitleKey);
-        subtitle.setTextColor(getThemedColor(subtitleKey));
+        ThemeBind.textColor(subtitle, subtitleKey, resourcesProvider);
         colorKey1 = key1;
     }
 
     @Override
     public void setVisibility(int visibility) {
+        setVisibility(visibility, true);
+    }
+
+    public void setVisibility(int visibility, boolean animated) {
+        setVisibility(visibility == VISIBLE, animated, false);
+
         if (getVisibility() != visibility) {
             if (visibility == VISIBLE) {
                 if (progressShowing) {
@@ -258,7 +269,7 @@ public class StickerEmptyView extends FrameLayout implements NotificationCenter.
         if (getVisibility() == VISIBLE) {
             setSticker();
         }
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.diceStickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.diceStickersDidLoad);
     }
 
     @Override
@@ -269,7 +280,7 @@ public class StickerEmptyView extends FrameLayout implements NotificationCenter.
 
     private void setSticker() {
         if (stickerType == STICKER_TYPE_NO_CONTACTS || stickerType == STICKER_TYPE_SEARCH) {
-            stickerView.setImageDrawable(new RLottieDrawable(R.raw.utyan_empty, "utyan_empty", dp(130), dp(130)));
+            stickerView.setImageDrawable(new RLottieDrawable(R.raw.utyan_empty, dp(130), dp(130)));
             return;
         }
 
@@ -461,6 +472,48 @@ public class StickerEmptyView extends FrameLayout implements NotificationCenter.
             }
         }
         return count;
+    }
+
+    private ValueAnimator visibilityAnimator;
+    private float visibilityFactor;
+    private boolean visibilityValue;
+
+    public float getVisibilityFactor() {
+        return visibilityFactor;
+    }
+
+    private void setVisibility(boolean visibility, boolean animated, boolean force) {
+        if (visibilityValue == visibility && !force) {
+            return;
+        }
+
+        visibilityValue = visibility;
+        setEnabled(visibility);
+
+        if (visibilityAnimator != null) {
+            visibilityAnimator.cancel();
+            visibilityAnimator = null;
+        }
+
+        if (!animated) {
+            visibilityFactor = visibility ? 1: 0;
+            onVisibilityChange(visibilityFactor);
+            return;
+        }
+
+        visibilityAnimator = ValueAnimator.ofFloat(visibilityFactor, visibility ? 1: 0);
+        visibilityAnimator.setDuration(480L);
+        visibilityAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
+        visibilityAnimator.addUpdateListener(a -> {
+            visibilityFactor = (float) a.getAnimatedValue();
+            onVisibilityChange(visibilityFactor);
+
+        });
+        visibilityAnimator.start();
+    }
+
+    protected void onVisibilityChange(float factor) {
+        invalidate();
     }
 
 }

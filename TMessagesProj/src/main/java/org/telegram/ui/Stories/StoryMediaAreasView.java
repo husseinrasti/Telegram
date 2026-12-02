@@ -499,7 +499,7 @@ public class StoryMediaAreasView extends FrameLayout implements View.OnClickList
             canvas.drawColor(Theme.multAlpha(0x18000000, parentAlpha));
             for (int i = 0; i < getChildCount(); ++i) {
                 View child2 = getChildAt(i);
-                if (child2 != hintsContainer) {
+                if (child2 instanceof AreaView) {
                     AreaView areaView = (AreaView) child2;
                     float alpha = areaView.highlightAlpha.set(child2 == selectedArea && selectedArea.supportsBounds);
                     if (alpha > 0) {
@@ -527,7 +527,7 @@ public class StoryMediaAreasView extends FrameLayout implements View.OnClickList
                 canvas.scale(s, s, rectF.centerX(), rectF.centerY());
                 canvas.rotate(lastSelectedArea.getRotation(), rectF.centerX(), rectF.centerY());
                 final float r = (lastSelectedArea.mediaArea.coordinates.flags & 1) != 0 ?
-                    (float) (lastSelectedArea.mediaArea.coordinates.radius / 100.0 * getWidth()) :
+                    (float) (lastSelectedArea.mediaArea.coordinates.radius / 100.0 * lastSelectedArea.getMeasuredWidth()) :
                     .2f * lastSelectedArea.getMeasuredHeight();
                 clipPath.addRoundRect(rectF, r, r, Path.Direction.CW);
                 canvas.clipPath(clipPath);
@@ -733,7 +733,7 @@ public class StoryMediaAreasView extends FrameLayout implements View.OnClickList
         public float getInnerRadius() {
             if (getParent() instanceof View && mediaArea != null && mediaArea.coordinates != null) {
                 return (mediaArea.coordinates.flags & 1) != 0 ?
-                        (float) (mediaArea.coordinates.radius / 100.0 * ((View) getParent()).getWidth() / getScaleX()) :
+                        (float) (mediaArea.coordinates.radius / 100.0 * getWidth() / getScaleX()) :
                         .2f * getMeasuredHeight();
             } else {
                 return .2f * getMeasuredHeight();

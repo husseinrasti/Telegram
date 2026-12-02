@@ -25,8 +25,15 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class Icon3D {
+    private DiamondRenderer diamondRenderer;
+    float diamondYaw, diamondPitch, diamondRoll;
+    float diamondResolutionScale = 1f;
+    int diamondAppearance;
     private int mProgramObject;
     private int mMVPMatrixHandle;
     private int mWorldMatrixHandle;
@@ -50,6 +57,7 @@ public class Icon3D {
 
     int[] trianglesCount;
     float enterAlpha = 0f;
+    public float diamondAlpha = 1f;
 
     public float spec1 = 2f;
     public float spec2 = 0.13f;
@@ -86,6 +94,7 @@ public class Icon3D {
     public static final int TYPE_COIN = 1;
     public static final int TYPE_GOLDEN_STAR = 2;
     public static final int TYPE_DEAL = 3;
+    public static final int TYPE_DIAMOND = 4;
 
     private static final String[] starModel = new String[] {
         "models/star.binobj"
@@ -105,6 +114,15 @@ public class Icon3D {
 
     public Icon3D(Context context, int type) {
         this.type = type;
+        if (type == TYPE_DIAMOND) {
+            String version = GLES20.glGetString(GLES20.GL_VERSION);
+            if (version == null || !version.startsWith("OpenGL ES 3")) {
+                throw new IllegalStateException("Diamond requires OpenGL ES 3");
+            }
+            diamondRenderer = new DiamondRenderer(context);
+            N = 1;
+            return;
+        }
         String[] modelPaths;
         if (type == TYPE_COIN) {
             modelPaths = coinModel;
@@ -122,7 +140,7 @@ public class Icon3D {
         mNormals = new FloatBuffer[N];
         trianglesCount = new int[N];
         for (int i = 0; i < N; ++i) {
-            ObjLoader obj = new ObjLoader(context, modelPaths[i]);
+            ObjLoader obj = new ObjLoader(context, modelPaths[i], 1.0f);
 
             mVertices[i] = ByteBuffer.allocateDirect(obj.positions.length * 4)
                     .order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -146,14 +164,15 @@ public class Icon3D {
         int programObject;
         int[] linked = new int[1];
 
-        vertexShader = GLIconRenderer.loadShader(GLES20.GL_VERTEX_SHADER, loadFromAsset(context, "shaders/vertex2.glsl"));
         String fragmentShaderSource;
         if (type == TYPE_STAR || type == TYPE_GOLDEN_STAR) {
             fragmentShaderSource = "shaders/fragment4.glsl";
         } else {
             fragmentShaderSource = "shaders/fragment3.glsl";
         }
-        fragmentShader = GLIconRenderer.loadShader(GLES20.GL_FRAGMENT_SHADER, loadFromAsset(context, fragmentShaderSource));
+        String vertexShaderSource = "shaders/vertex2.glsl";
+        vertexShader = GLIconRenderer.loadShader(GLES20.GL_VERTEX_SHADER, preprocessShader(loadFromAsset(context, vertexShaderSource)));
+        fragmentShader = GLIconRenderer.loadShader(GLES20.GL_FRAGMENT_SHADER, preprocessShader(loadFromAsset(context, fragmentShaderSource)));
 
         programObject = GLES20.glCreateProgram();
         GLES20.glAttachShader(programObject, vertexShader);
@@ -306,6 +325,13 @@ public class Icon3D {
     private float time = 0f;
 
     public void draw(float[] mvpMatrix, float[] worldMatrix, int width, int height, float gradientStartX, float gradientScaleX, float gradientStartY, float gradientScaleY, float white, float golden, float dt) {
+        if (diamondRenderer != null) {
+            enterAlpha = Math.min(1f, enterAlpha + Math.max(0f, Math.min(dt, .1f)) / .22f);
+            diamondRenderer.resolutionScale = diamondResolutionScale;
+            diamondRenderer.appearance = diamondAppearance;
+            diamondRenderer.draw(width, height, diamondYaw, diamondPitch, diamondRoll, dt, enterAlpha * diamondAlpha, white);
+            return;
+        }
         if (backgroundBitmap != null) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mBackgroundTextureHandle);
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, backgroundBitmap, 0);
@@ -336,15 +362,7 @@ public class Icon3D {
         GLES20.glUniform1f(timeHandle, time);
 
         for (int i = 0; i < N; ++i) {
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[3 * i + 0]);
-            GLES20.glVertexAttribPointer(mTextureCoordinateHandle, 2, GLES20.GL_FLOAT, false, 0, 0);
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[3 * i + 1]);
-            GLES20.glVertexAttribPointer(mNormalCoordinateHandle, 3, GLES20.GL_FLOAT, false, 0, 0);
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[3 * i + 2]);
-            GLES20.glVertexAttribPointer(mVerticesHandle, 3, GLES20.GL_FLOAT, false, 0, 0);
-            GLES20.glUniform1i(modelIndexHandle, i);
-            GLES20.glUniform1i(typeHandle, type);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, trianglesCount[i] / 3);
+            drawModel(i);
         }
 
         if (enterAlpha < 1f) {
@@ -357,6 +375,37 @@ public class Icon3D {
         if (xOffset > 1) {
             xOffset -= 1f;
         }
+    }
+
+    private void drawModel(int modelIndex) {
+        final int i = modelIndex;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[3 * i + 0]);
+        GLES20.glVertexAttribPointer(mTextureCoordinateHandle, 2, GLES20.GL_FLOAT, false, 0, 0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[3 * i + 1]);
+        GLES20.glVertexAttribPointer(mNormalCoordinateHandle, 3, GLES20.GL_FLOAT, false, 0, 0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffers[3 * i + 2]);
+        GLES20.glVertexAttribPointer(mVerticesHandle, 3, GLES20.GL_FLOAT, false, 0, 0);
+        GLES20.glUniform1i(modelIndexHandle, i);
+        GLES20.glUniform1i(typeHandle, type);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, trianglesCount[i] / 3);
+    }
+
+    private String preprocessShader(String code) {
+        final Pattern pattern = Pattern.compile("RGB#([0-9a-fA-F]{6})");
+        final Matcher matcher = pattern.matcher(code);
+
+        StringBuffer result = new StringBuffer();
+        while (matcher.find()) {
+            String hex = matcher.group(1);
+            int r = Integer.parseInt(hex.substring(0, 2), 16);
+            int g = Integer.parseInt(hex.substring(2, 4), 16);
+            int b = Integer.parseInt(hex.substring(4, 6), 16);
+            String replacement = String.format(Locale.US, "vec3(%.3f, %.3f, %.3f)", r / 255.0, g / 255.0, b / 255.0);
+            matcher.appendReplacement(result, replacement);
+        }
+        matcher.appendTail(result);
+
+        return result.toString();
     }
 
     public String loadFromAsset(Context context, String name) {
@@ -394,11 +443,16 @@ public class Icon3D {
     }
 
     public void setBackground(Bitmap gradientTextureBitmap) {
-        backgroundBitmap = gradientTextureBitmap;
+        if (diamondRenderer == null) backgroundBitmap = gradientTextureBitmap;
     }
 
     public void destroy() {
-        GLES20.glDeleteProgram(mProgramObject);
+        if (diamondRenderer != null) {
+            diamondRenderer.destroy();
+            diamondRenderer = null;
+        } else {
+            GLES20.glDeleteProgram(mProgramObject);
+        }
     }
 
 }
